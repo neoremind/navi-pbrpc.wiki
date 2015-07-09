@@ -1,5 +1,5 @@
 # 简介
-Navi-pbrpc框架是用Java语言实现的服务端和客户端，方便Java背景的系统暴露和调用服务。......
+Navi-pbrpc框架是一个高性能的rpc框架，使用netty4技术提供无阻塞，异步，全双工的信道，使用protobuf作为序列化技术，同时提供传统的blocking io支持，以及负载均衡，容错处理技术，对于SOA架构的服务端-客户端提供通信调用基础。
 
 Navi-pbrpc通信模型如下，服务端与客户端通信采用4层TCP Socket通信，支持长、短连接链路，应用层采用header+body方式作为一个package或者叫做frame，header内含的body length属性来表明二进制数据长度，body采用经过protobuf压缩后的二进制数据。
 
@@ -591,6 +591,8 @@ private byte whenExhaustedAction = GenericObjectPool.WHEN_EXHAUSTED_BLOCK;
 ```
 
 ## 5. 一些默认值
+
+```
 /**
  * 默认客户端连接超时时间，单位毫秒
  */
@@ -609,7 +611,9 @@ public static int CLIENT_TIMEOUT_EVICTOR_DELAY_START_TIME = 5000;
 /**
  * 默认客户端超时调用检测器检测间隔，单位毫秒
  */
-public static int CLIENT_TIMEOUT_EVICTOR_CHECK_INTERVAL = 5000;	
+public static int CLIENT_TIMEOUT_EVICTOR_CHECK_INTERVAL = 5000;
+```
+
 
 ##6. protoc生成原生proto代码方法
 
