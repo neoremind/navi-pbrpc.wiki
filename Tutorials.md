@@ -472,7 +472,7 @@ public interface DemoService {
  
 }
 ```
-4.3 配置XML
+###4.3 配置XML
 通常项目均会与Spring集成，利用Spring的IoC配置管理，可以做到功能的灵活插拔可扩展，一个最常用的典型配置是
 
 使用properties文件中配置的IP:PORT列表标示远程服务
@@ -567,7 +567,7 @@ properties配置如下：
 
 了解更多可选配置见下面小节。
 
-4.4 开始调用
+###4.4 开始调用
 由于上面配置了DemoService的代理，因此可以用@Resource很自然地来使用bean，一个testcase如下。 
 
 ```
@@ -588,8 +588,8 @@ public class SpringIntegrationIpPortListTest extends AbstractJUnit4SpringContext
 }
 ```
 
-4.5 其他配置
-4.5.1 单点的配置IP:PORT并且不启用自动失效剔除
+###4.5 其他配置
+####4.5.1 单点的配置IP:PORT并且不启用自动失效剔除
 
 ```
 <?xml version="1.0" encoding="UTF-8"?>
@@ -670,7 +670,7 @@ public class SpringIntegrationIpPortListTest extends AbstractJUnit4SpringContext
 </beans>
 ```
 
-4.5.2 使用长连接池 
+####4.5.2 使用长连接池 
 
 ```
 <?xml version="1.0" encoding="UTF-8"?>
