@@ -1,5 +1,7 @@
 # 简介
-Navi-pbrpc框架是一个高性能的rpc框架，使用netty4技术提供无阻塞，异步，全双工的信道，使用protobuf作为序列化技术，同时提供传统的blocking io支持，以及负载均衡，容错处理技术，对于SOA架构的服务端-客户端提供通信调用基础。
+Navi-pbrpc框架是一个高性能的远程调用RPC框架，使用netty4技术提供非阻塞、异步、全双工的信道，使用protobuf作为序列化协议，同时提供长、短连接模式，支持non-blocking和传统的blocking io，以及负载均衡，容错处理策略等，对于基于socket的分布式调用提供通信基础。
+
+如果你的项目中需要高性能的RPC解决方案，那么navi-pbrpc可以帮助到你构建一个强大的远程调用系统。
 
 Navi-pbrpc通信模型如下，服务端与客户端通信采用4层TCP Socket通信，支持长、短连接链路，应用层采用header+body方式作为一个package或者叫做frame，header内含的body length属性来表明二进制数据长度，body采用经过protobuf压缩后的二进制数据。
 
@@ -625,4 +627,3 @@ github：https://github.com/google/protobuf/releases 目前常用的是2.5.0版�
 3）修改文件中package为自己的包前缀
 
 4）调用命令：protoc --java_out=xxx.proto
-
