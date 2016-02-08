@@ -428,7 +428,316 @@ public static HAPbrpcClient buildPooledBlockingIOConnection(PooledConfiguration 
 
 
 ## 4 与Spring集成
-TBD...
+###4.1 准备工作
+Maven POM依赖请添加：
+```
+<dependency>
+    <groupId>com.baidu.beidou</groupId>
+    <artifactId>navi-pbrpc-spring</artifactId>
+    <version>1.1.1</version>
+</dependency>
+```
+###4.2 开发服务接口
+1）根据服务提供方的proto文件生成java代码。此处省略具体方法。详细见第一部分。
+
+2）开发一个Java的Interface
+
+接口名称随意，达意即可。
+
+入参有且仅有一个请求类型，参数和返回值类型必须继承自com.google.protobuf.GeneratedMessage。由protoc生成的java bean都会继承这个类。
+
+方法名随意，达意即可。
+
+方法上加入一个PbrpcMethodId的注解，标明远程服务的method id，如果没有注解则默认为0。
+
+一个实例如下，这里的DemoResponse和DemoRequest都是根据proto生成的java类定义，100标示远程服务的method id标识。
+
+```
+/**
+ * ClassName: DemoService <br />
+ * Function: 远程服务接口demo
+ *
+ * @author Zhang Xu
+ */
+public interface DemoService {
+ 
+    /**
+     * 干点什么
+     *
+     * @param req 请求
+     * @return 响应
+     */
+    @PbrpcMethodId(100)
+    DemoResponse doSmth(DemoRequest req);
+ 
+}
+```
+4.3 配置XML
+通常项目均会与Spring集成，利用Spring的IoC配置管理，可以做到功能的灵活插拔可扩展，一个最常用的典型配置是
+
+使用properties文件中配置的IP:PORT列表标示远程服务
+
+使用短连接blocking io访问远程服务
+
+将下面的配置加入到你的XML文件即可，说明全在注释中。
+
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xmlns:aop="http://www.springframework.org/schema/aop"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+        http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd
+        http://www.springframework.org/schema/aop http://www.springframework.org/schema/aop/spring-aop.xsd">
+ 
+    <aop:aspectj-autoproxy proxy-target-class="true"/>
+ 
+    <context:annotation-config/>
+    <context:component-scan base-package="com.baidu.beidou"/>
+ 
+    <!-- properties配置文件，内含ip端口列表或者一些timeout设置 -->
+    <bean id="propertyPlaceholderConfigurerConfig"
+          class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="systemPropertiesModeName" value="SYSTEM_PROPERTIES_MODE_OVERRIDE"/>
+        <property name="ignoreResourceNotFound" value="true"/>
+        <property name="ignoreUnresolvablePlaceholders" value="true"/>
+        <property name="locations">
+            <list>
+                <value>classpath:autoevict/application.properties</value>
+            </list>
+        </property>
+    </bean>
+ 
+    <!-- 自动剔除传输回调callback，单位时间内调用失败率大于某个百分比，则剔除掉该客户端 -->
+    <!-- 下面的例子表示服务启动后2s（initDelay）开始第一次检查，检查周期是6s（checkPeriod）， -->
+    <!-- 检查周期内错误率大于80%（maxFailPercentage）并且调用次数大于3次（minInvokeNumber）则剔除 -->
+    <bean id="autoEvictTransportCallback" class="com.baidu.beidou.navi.pbrpc.client.AutoEvictTransportCallback">
+        <property name="checkPeriod" value="6000"/>
+        <property name="minInvokeNumber" value="3"/>
+        <property name="initDelay" value="2000"/>
+        <property name="maxFailPercentage" value="80"/>
+    </bean>
+ 
+    <!-- 高可用相关配置，FailOverStrategy代表失败重试，FailFastStrategy代表失败立即退出 -->
+    <!-- 负载均衡配置中，RRLoadBalanceStrategy代表轮训调用服务器，RandomLoadBalanceStrategy代表随机选择服务器调用 -->
+    <!-- 默认transportCallback不做任何事情，可以配置AutoEvictTransportCallback做自动剔除失效链接 -->
+    <bean id="failoverStrategy" class="com.baidu.beidou.navi.pbrpc.client.ha.FailOverStrategy"/>
+    <bean id="roundRobinLoadBalanceStrategy" class="com.baidu.beidou.navi.pbrpc.client.ha.RRLoadBalanceStrategy">
+        <property name="failStrategy" ref="failoverStrategy"/>
+        <property name="transportCallback" ref="autoEvictTransportCallback"/>
+    </bean>
+ 
+    <!-- Pbprc服务server定位locator工厂，这里使用BlockingIO短连接 -->
+    <bean id="pbrpcServerLocator"
+          class="com.baidu.beidou.navi.pbrpc.client.IpPortShortLiveBlockingIOPbrpcServerLocator"/>
+ 
+    <!-- 通过Pbprc服务server定位locator工厂构造高可用客户端 -->
+    <bean id="haPbrpcClient"
+          factory-bean="pbrpcServerLocator"
+          factory-method="factory">
+        <constructor-arg value="${pbrpc.client.server}"/>
+        <constructor-arg value="${pbrpc.client.connect.timeout}"/>
+        <constructor-arg value="${pbrpc.client.read.timeout}"/>
+        <constructor-arg ref="roundRobinLoadBalanceStrategy"/>
+    </bean>
+ 
+    <!-- Pbprc代理proxy生成器，需要指定高可用pbrpc客户端和provider标示 -->
+    <!-- 这里的proxy是利用jdk的动态代理技术构建的，proxy也可以使用javassist动态字节码技术生成 -->
+    <bean id="integrationProxy" class="com.baidu.beidou.navi.pbrpc.spring.JdkDynamicIntegrationProxy">
+        <property name="pbrpcClient" ref="haPbrpcClient"/>
+        <property name="provider" value="beidou"/>
+    </bean>
+ 
+    <!-- 服务bean定义，使用Spring的FactoryBean来做bean代理，可以使用Resource注解注入这个bean -->
+    <bean id="demoService" class="com.baidu.beidou.navi.pbrpc.spring.PbrpcProxyFactoryBean">
+        <property name="integrationProxy" ref="integrationProxy"/>
+        <property name="serviceInterface">
+            <value>com.baidu.beidou.navi.pbrpc.demo.service.DemoService</value>
+        </property>
+    </bean>
+ 
+</beans>
+```
+properties配置如下：
+
+    pbrpc.client.server=127.0.0.1:14419,127.0.0.1:14420
+    pbrpc.client.connect.timeout=2000
+    pbrpc.client.read.timeout=5000
+
+了解更多可选配置见下面小节。
+
+4.4 开始调用
+由于上面配置了DemoService的代理，因此可以用@Resource很自然地来使用bean，一个testcase如下。 
+
+```
+@ContextConfiguration(locations = {"classpath*:applicationContext.xml"})
+public class SpringIntegrationIpPortListTest extends AbstractJUnit4SpringContextTests {
+ 
+    @Autowired
+    private DemoService demoService;
+ 
+    @Test
+    public void testDoSmth() {
+        Demo.DemoRequest.Builder req = Demo.DemoRequest.newBuilder();
+        req.setUserId(1);
+        Demo.DemoResponse response = demoService.doSmth(req.build());
+        System.out.println(response);
+        assertThat(response.getUserId(), is(1));
+    }
+}
+```
+
+4.5 其他配置
+4.5.1 单点的配置IP:PORT并且不启用自动失效剔除
+
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xmlns:aop="http://www.springframework.org/schema/aop"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+        http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd
+        http://www.springframework.org/schema/aop http://www.springframework.org/schema/aop/spring-aop.xsd">
+ 
+    <aop:aspectj-autoproxy proxy-target-class="true"/>
+ 
+    <context:annotation-config/>
+    <context:component-scan base-package="com.baidu.beidou"/>
+ 
+    <!-- properties配置文件，内含ip端口列表或者一些timeout设置 -->
+    <bean id="propertyPlaceholderConfigurerConfig"
+          class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="systemPropertiesModeName" value="SYSTEM_PROPERTIES_MODE_OVERRIDE"/>
+        <property name="ignoreResourceNotFound" value="true"/>
+        <property name="ignoreUnresolvablePlaceholders" value="true"/>
+        <property name="locations">
+            <list>
+                <value>classpath:ipportlist/application.properties</value>
+            </list>
+        </property>
+    </bean>
+ 
+    <!-- 高可用相关配置，FailOverStrategy代表失败重试，FailFastStrategy代表失败立即退出 -->
+    <!-- 负载均衡配置中，RRLoadBalanceStrategy代表轮训调用服务器，RandomLoadBalanceStrategy代表随机选择服务器调用 -->
+    <!-- 默认transportCallback不做任何事情，可以配置AutoEvictTransportCallback做自动剔除失效链接 -->
+    <bean id="failoverStrategy" class="com.baidu.beidou.navi.pbrpc.client.ha.FailOverStrategy"/>
+    <bean id="roundRobinLoadBalanceStrategy" class="com.baidu.beidou.navi.pbrpc.client.ha.RRLoadBalanceStrategy">
+        <property name="failStrategy" ref="failoverStrategy"/>
+    </bean>
+ 
+    <!-- 手工配置单点pbrpc客户端，可以配置1到多个 -->
+    <!-- 这里使用BlockingIO短连接 -->
+    <bean id="pbrpcClient1" class="com.baidu.beidou.navi.pbrpc.client.BlockingIOPbrpcClient">
+        <property name="ip" value="${pbrpc.client1.ip}"/>
+        <property name="port" value="${pbrpc.client1.port}"/>
+        <property name="readTimeout" value="${pbrpc.client.read.timeout}"/>
+        <property name="connTimeout" value="${pbrpc.client.connect.timeout}"/>
+    </bean>
+    <bean id="pbrpcClient2" class="com.baidu.beidou.navi.pbrpc.client.BlockingIOPbrpcClient">
+        <property name="ip" value="${pbrpc.client2.ip}"/>
+        <property name="port" value="${pbrpc.client2.port}"/>
+        <property name="readTimeout" value="${pbrpc.client.read.timeout}"/>
+        <property name="connTimeout" value="${pbrpc.client.connect.timeout}"/>
+    </bean>
+ 
+    <!-- 高可用pbrpc客户端，集成多个单点客户端以及负载均衡策略 -->
+    <bean id="haPbrpcClient" class="com.baidu.beidou.navi.pbrpc.client.HAPbrpcClient">
+        <property name="loadBalanceStrategy" ref="roundRobinLoadBalanceStrategy"/>
+        <property name="clientList">
+            <list>
+                <ref bean="pbrpcClient1"/>
+                <ref bean="pbrpcClient2"/>
+            </list>
+        </property>
+    </bean>
+ 
+    <!-- Pbprc代理proxy生成器，需要指定高可用pbrpc客户端和provider标示 -->
+    <bean id="integrationProxy" class="com.baidu.beidou.navi.pbrpc.spring.JdkDynamicIntegrationProxy">
+        <property name="pbrpcClient" ref="haPbrpcClient"/>
+        <property name="provider" value="beidou"/>
+    </bean>
+ 
+    <!-- 服务bean定义，使用Spring的FactoryBean来做代理 -->
+    <bean id="demoService" class="com.baidu.beidou.navi.pbrpc.spring.PbrpcProxyFactoryBean">
+        <property name="integrationProxy" ref="integrationProxy"/>
+        <property name="serviceInterface">
+            <value>com.baidu.beidou.navi.pbrpc.demo.service.DemoService</value>
+        </property>
+    </bean>
+ 
+</beans>
+```
+
+4.5.2 使用长连接池 
+
+```
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xmlns:aop="http://www.springframework.org/schema/aop"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd
+        http://www.springframework.org/schema/context http://www.springframework.org/schema/context/spring-context.xsd
+        http://www.springframework.org/schema/aop http://www.springframework.org/schema/aop/spring-aop.xsd">
+ 
+    <aop:aspectj-autoproxy proxy-target-class="true"/>
+ 
+    <context:annotation-config/>
+    <context:component-scan base-package="com.baidu.beidou"/>
+ 
+    <!-- properties配置文件，内含ip端口列表或者一些timeout设置 -->
+    <bean id="propertyPlaceholderConfigurerConfig"
+          class="org.springframework.beans.factory.config.PropertyPlaceholderConfigurer">
+        <property name="systemPropertiesModeName" value="SYSTEM_PROPERTIES_MODE_OVERRIDE"/>
+        <property name="ignoreResourceNotFound" value="true"/>
+        <property name="ignoreUnresolvablePlaceholders" value="true"/>
+        <property name="locations">
+            <list>
+                <value>classpath:ipportstring_pooled/application.properties</value>
+            </list>
+        </property>
+    </bean>
+ 
+    <!-- 高可用相关配置，FailOverStrategy代表失败重试，FailFastStrategy代表失败立即退出 -->
+    <!-- 负载均衡配置中，RRLoadBalanceStrategy代表轮训调用服务器，RandomLoadBalanceStrategy代表随机选择服务器调用 -->
+    <!-- 默认transportCallback不做任何事情，可以配置AutoEvictTransportCallback做自动剔除失效链接 -->
+    <bean id="failoverStrategy" class="com.baidu.beidou.navi.pbrpc.client.ha.FailOverStrategy"/>
+    <bean id="roundRobinLoadBalanceStrategy" class="com.baidu.beidou.navi.pbrpc.client.ha.RRLoadBalanceStrategy">
+        <property name="failStrategy" ref="failoverStrategy"/>
+    </bean>
+ 
+    <!-- Pbprc服务server定位locator工厂，这里使用BlockingIO长连接池 -->
+    <bean id="pbrpcServerLocator"
+          class="com.baidu.beidou.navi.pbrpc.client.IpPortPooledBlockingIOPbrpcServerLocator"/>
+ 
+    <!-- 通过Pbprc服务server定位locator工厂构造高可用客户端 -->
+    <bean id="haPbrpcClient"
+          factory-bean="pbrpcServerLocator"
+          factory-method="factory">
+        <constructor-arg value="${pbrpc.client.server}"/>
+        <constructor-arg value="${pbrpc.client.connect.timeout}"/>
+        <constructor-arg value="${pbrpc.client.read.timeout}"/>
+        <constructor-arg ref="roundRobinLoadBalanceStrategy"/>
+    </bean>
+ 
+    <!-- Pbprc代理proxy生成器，需要指定高可用pbrpc客户端和provider标示 -->
+    <bean id="integrationProxy" class="com.baidu.beidou.navi.pbrpc.spring.JdkDynamicIntegrationProxy">
+        <property name="pbrpcClient" ref="haPbrpcClient"/>
+        <property name="provider" value="beidou"/>
+    </bean>
+ 
+    <!-- 服务bean定义，使用Spring的FactoryBean来做代理 -->
+    <bean id="demoService" class="com.baidu.beidou.navi.pbrpc.spring.PbrpcProxyFactoryBean">
+        <property name="integrationProxy" ref="integrationProxy"/>
+        <property name="serviceInterface">
+            <value>com.baidu.beidou.navi.pbrpc.demo.service.DemoService</value>
+        </property>
+    </bean>
+ 
+</beans>
+```
 
 
 # 附录
